@@ -2,7 +2,7 @@
 GMNS Ready - Professional toolkit for GMNS transportation networks
 """
 
-__version__ = '0.1.1'
+__version__ = '0.1.2'
 __author__ = 'Henan Zhu, Xuesong Zhou, Han Zheng'
 __email__ = 'henanzhu@asu.edu, xzhou74@asu.edu'
 

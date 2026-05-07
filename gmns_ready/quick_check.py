@@ -29,6 +29,7 @@ class QuickChecker:
                     'inaccessible_od.csv', 'google_maps_od_distance.csv']
 
     KNOWN_FILES = {'node.csv', 'link.csv', 'demand.csv', 'settings.csv',
+                   'mode_type.csv',
                    'validation_report.txt', 'zone_connector_report.csv',
                    'od_failure_trace.csv'}
 
@@ -38,14 +39,19 @@ class QuickChecker:
         self.link_file = os.path.join(self.input_dir, 'link.csv')
         self.demand_file = os.path.join(self.input_dir, 'demand.csv')
         self.settings_file = os.path.join(self.input_dir, 'settings.csv')
+        self.mode_type_file = os.path.join(self.input_dir, 'mode_type.csv')
 
         self.nodes = None
         self.links = None
         self.demand = None
+        self.mode_type = None
+        self.is_multiclass = False
+        self.class_demands = {}  # {mode_type_name: DataFrame}
 
         self.all_passed = []
         self.all_errors = []
         self.all_warns = []
+        self.all_notes = {}  # {(code, title): [note, ...]}
         self.report = []
 
     # ---------- main ----------
@@ -94,18 +100,14 @@ class QuickChecker:
             self._w("=" * 60)
             self._w("ERRORS DETECTED  (review these first)")
             self._w("=" * 60)
-            for code, title, msg in self.all_errors:
-                self._w(f"  [{code}] {title}")
-                self._w(f"      - {msg}")
+            self._print_grouped(self.all_errors)
 
         if self.all_warns:
             self._w("")
             self._w("=" * 60)
             self._w("WARNINGS DETECTED")
             self._w("=" * 60)
-            for code, title, msg in self.all_warns:
-                self._w(f"  [{code}] {title}")
-                self._w(f"      - {msg}")
+            self._print_grouped(self.all_warns)
 
         self._w("")
         self._w("This check is READ-ONLY. No input files were modified.")
@@ -118,22 +120,47 @@ class QuickChecker:
     # ---------- inventory ----------
 
     def _inventory_stage1(self):
+        # Detect multi-class mode by looking for mode_type.csv with a demand_file column
+        if os.path.exists(self.mode_type_file):
+            try:
+                self.mode_type = pd.read_csv(self.mode_type_file, encoding='utf-8-sig')
+                if 'demand_file' in self.mode_type.columns:
+                    self.is_multiclass = True
+            except Exception:
+                self.mode_type = None
+
+        suffix = "  (multi-class mode)" if self.is_multiclass else ""
         self._w("=" * 60)
-        self._w("STAGE 1 NETWORK INPUTS")
+        self._w(f"STAGE 1 NETWORK INPUTS{suffix}")
         self._w("=" * 60)
 
         self._w("Required:")
         self.nodes = self._inv_csv('node.csv', self.node_file, required=True)
         self.links = self._inv_csv('link.csv', self.link_file, required=True)
+        if self.is_multiclass:
+            self._w(f"  [OK]    {'mode_type.csv':<38} {len(self.mode_type):>6} rows x {len(self.mode_type.columns):>3} cols")
 
-        self._w("")
-        self._w("Optional:")
-        self.demand = self._inv_csv('demand.csv', self.demand_file, required=False)
-        self._inv_lookonly('settings.csv', self.settings_file)
+        if self.is_multiclass:
+            self._w("")
+            self._w("Per-class demand files (from mode_type.csv):")
+            self._inv_class_demands()
+        else:
+            self._w("")
+            self._w("Optional:")
+            self.demand = self._inv_csv('demand.csv', self.demand_file, required=False)
+            self._inv_lookonly('settings.csv', self.settings_file)
+
+        if self.is_multiclass:
+            self._w("")
+            self._w("Optional:")
+            self._inv_lookonly('settings.csv', self.settings_file)
 
         self._w("")
         self._w("Other files in folder:")
         known_lower = {f.lower() for f in self.KNOWN_FILES | set(self.STAGE2_FILES)}
+        if self.is_multiclass and self.mode_type is not None:
+            for fname in self.mode_type['demand_file'].dropna().astype(str):
+                known_lower.add(fname.lower())
         try:
             others = []
             for f in sorted(os.listdir(self.input_dir)):
@@ -185,6 +212,36 @@ class QuickChecker:
             self.all_errors.append(("INV", "File Inventory",
                                     f"[{label}] - --- cannot read: {e}"))
             return None
+
+    def _inv_class_demands(self):
+        """List per-class demand files referenced in mode_type.csv and load each."""
+        loaded = {}
+        for _, row in self.mode_type.iterrows():
+            fname = str(row.get('demand_file', '')).strip()
+            if not fname or fname.lower() == 'nan':
+                continue
+            mt = str(row.get('mode_type', row.get('name', ''))).strip() or '?'
+            label = f"{fname:<28}({mt})"
+            path = os.path.join(self.input_dir, fname)
+            if not os.path.exists(path):
+                self._w(f"  [ERR]   {label:<38}  not found")
+                self.all_errors.append(("INV", "File Inventory",
+                                        f"[mode_type.csv] demand_file --- {fname} (mode={mt}) referenced but not found in folder"))
+                continue
+            try:
+                df = pd.read_csv(path, encoding='utf-8-sig')
+                self._w(f"  [OK]    {label:<38}  {len(df):>6} rows x {len(df.columns):>3} cols")
+                loaded[mt] = df
+            except Exception as e:
+                self._w(f"  [ERR]   {label:<38}  cannot read: {e}")
+                self.all_errors.append(("INV", "File Inventory",
+                                        f"[{fname}] - --- cannot read: {e}"))
+        self.class_demands = loaded
+        if loaded:
+            try:
+                self.demand = pd.concat(list(loaded.values()), ignore_index=True)
+            except Exception:
+                pass
 
     def _inv_lookonly(self, label, path):
         if not os.path.exists(path):
@@ -243,10 +300,11 @@ class QuickChecker:
         self._w(f"LEVEL {n} --- {name}")
         self._w("=" * 60)
 
-    def _emit(self, code, title, passed=None, errors=None, warns=None):
+    def _emit(self, code, title, passed=None, errors=None, warns=None, notes=None):
         passed = passed or []
         errors = errors or []
         warns = warns or []
+        notes = notes or []
         self._w("")
         self._w(f"{code} --- {title}")
         if passed:
@@ -264,8 +322,38 @@ class QuickChecker:
             for wn in warns:
                 self._w(f"  - {wn}")
                 self.all_warns.append((code, title, wn))
-        if not (passed or errors or warns):
+        if notes:
+            self._w("[Note]")
+            for n in notes:
+                self._w(f"  - {n}")
+            self.all_notes[(code, title)] = list(notes)
+        if not (passed or errors or warns or notes):
             self._w("  (no findings)")
+
+    @staticmethod
+    def _fmt_ids(ids, max_show=10):
+        ids_list = list(ids)
+        if len(ids_list) <= max_show:
+            return str(ids_list)
+        return f"{ids_list[:max_show]} (+{len(ids_list) - max_show} more)"
+
+    def _print_grouped(self, items):
+        """Print findings grouped by (code, title), replaying notes after each group."""
+        order = []
+        groups = {}
+        for code, title, msg in items:
+            key = (code, title)
+            if key not in groups:
+                order.append(key)
+                groups[key] = []
+            groups[key].append(msg)
+        for key in order:
+            code, title = key
+            self._w(f"  [{code}] {title}")
+            for msg in groups[key]:
+                self._w(f"      - {msg}")
+            for n in self.all_notes.get(key, []):
+                self._w(f"      [Note] {n}")
 
     def _w(self, line):
         print(line)
@@ -584,7 +672,13 @@ class QuickChecker:
     # ---------- LEVEL 4 ----------
 
     def _level4(self):
-        self._lvl(4, "DEMAND & ZONE CONSISTENCY")
+        suffix = "  (multi-class mode)" if self.is_multiclass else ""
+        self._lvl(4, "DEMAND & ZONE CONSISTENCY" + suffix)
+
+        if self.is_multiclass:
+            self._level4_multiclass()
+            return
+
         if self.demand is None:
             self._emit("4A", "demand.csv Required Fields",
                        passed=["demand.csv not provided -- Level 4 skipped"])
@@ -622,10 +716,62 @@ class QuickChecker:
                     passed.append(f"all {fld} values exist as zone centroids in node.csv")
         self._emit("4B", "Demand-Connector Cross-Reference", passed, errors, warns)
 
+    def _level4_multiclass(self):
+        """Level 4 in multi-class mode: check each per-class demand file."""
+        if not self.class_demands:
+            self._emit("4A", "Per-class demand files",
+                       errors=["[mode_type.csv] demand_file --- no per-class demand files could be loaded"])
+            return
+
+        # 4A: required fields and value sanity per class
+        passed, errors, warns = [], [], []
+        total_pairs = 0
+        total_volume = 0.0
+        for mt, df in self.class_demands.items():
+            req = ['o_zone_id', 'd_zone_id', 'volume']
+            miss = [c for c in req if c not in df.columns]
+            if miss:
+                errors.append(f"[{mt} demand] - --- missing required fields: {miss}")
+                continue
+            n_neg = int((df['volume'] < 0).sum())
+            if n_neg:
+                errors.append(f"[{mt} demand] volume --- {n_neg} rows with negative volume")
+            total_pairs += len(df)
+            total_volume += float(df['volume'].sum())
+            passed.append(f"[{mt}] {len(df)} OD pairs, total volume {df['volume'].sum():.0f}")
+        passed.append(f"combined: {total_pairs} OD pairs across {len(self.class_demands)} classes, total demand {total_volume:.0f}")
+        notes = [f"Demand files: {list(self.class_demands.keys())}"]
+        self._emit("4A", "Per-class demand files (required fields)",
+                   passed, errors, warns, notes=notes)
+
+        # 4B: per-class zone cross-reference
+        if self.nodes is None or 'zone_id' not in self.nodes.columns:
+            self._emit("4B", "Per-class demand-zone cross-reference",
+                       passed=["node.csv has no zone_id -- cross-reference skipped"])
+            return
+        cents = set(self.nodes.loc[self.nodes['node_id'] == self.nodes['zone_id'],
+                                   'zone_id'].astype(int))
+        passed, errors, warns = [], [], []
+        for mt, df in self.class_demands.items():
+            if 'o_zone_id' not in df.columns or 'd_zone_id' not in df.columns:
+                continue
+            ok_class = True
+            for fld in ['o_zone_id', 'd_zone_id']:
+                bad = ~df[fld].isin(cents)
+                n = int(bad.sum())
+                if n:
+                    errors.append(f"[{mt} demand] {fld} --- {n} rows reference zones not in node.csv")
+                    ok_class = False
+            if ok_class:
+                passed.append(f"[{mt}] all OD zone references exist in node.csv")
+        self._emit("4B", "Per-class demand-zone cross-reference",
+                   passed, errors, warns)
+
     # ---------- LEVEL 5 ----------
 
     def _level5(self):
-        self._lvl(5, "ZONE CONNECTOR REPORT")
+        suffix = "  (multi-class mode)" if self.is_multiclass else ""
+        self._lvl(5, "ZONE CONNECTOR REPORT" + suffix)
         nodes = self.nodes
         links = self.links
         if nodes is None or 'zone_id' not in nodes.columns:
@@ -668,17 +814,17 @@ class QuickChecker:
 
         passed, errors, warns = [], [], []
         if no_out:
-            errors.append(f"[link.csv] - --- {len(no_out)} zones with no outbound connector (e.g. {no_out[:5]})")
+            errors.append(f"[link.csv] connectors --- no outbound ({len(no_out)} zones): {self._fmt_ids(no_out)}")
         else:
-            passed.append("every zone has outbound connectors")
+            passed.append("all zones have outbound connectors")
         if no_in:
-            errors.append(f"[link.csv] - --- {len(no_in)} zones with no inbound connector (e.g. {no_in[:5]})")
+            errors.append(f"[link.csv] connectors --- no inbound ({len(no_in)} zones): {self._fmt_ids(no_in)}")
         else:
-            passed.append("every zone has inbound connectors")
+            passed.append("all zones have inbound connectors")
         if prod_no:
-            errors.append(f"[demand.csv] o_zone_id --- {len(prod_no)} zones have production but no outbound connector (e.g. {prod_no[:5]})")
+            errors.append(f"[demand.csv] o_zone_id --- production but no outbound ({len(prod_no)} zones): {self._fmt_ids(prod_no)}")
         if attr_no:
-            errors.append(f"[demand.csv] d_zone_id --- {len(attr_no)} zones have attraction but no inbound connector (e.g. {attr_no[:5]})")
+            errors.append(f"[demand.csv] d_zone_id --- attraction but no inbound ({len(attr_no)} zones): {self._fmt_ids(attr_no)}")
 
         out_path = os.path.join(self.input_dir, 'zone_connector_report.csv')
         try:
@@ -686,7 +832,13 @@ class QuickChecker:
             passed.append(f"wrote zone_connector_report.csv ({len(rows)} zones)")
         except Exception as e:
             warns.append(f"[output]: zone_connector_report.csv --- could not write: {e}")
-        self._emit("5A", "Zone Connector Report", passed, errors, warns)
+
+        notes = []
+        if no_out or no_in or prod_no or attr_no:
+            notes.append("These may be intentional if the network is partial (origin-only or destination-only zones).")
+            notes.append("If by design, ignore. Otherwise check zone_connector_report.csv 'flags' column.")
+
+        self._emit("5A", "Zone Connector Report", passed, errors, warns, notes=notes)
 
         # 5B (lightweight: defer full graph component analysis to fix prompt)
         self._emit("5B", "Connected Component Analysis",
@@ -694,8 +846,25 @@ class QuickChecker:
 
         # 5C (only emit if failures exist)
         if no_out or no_in or prod_no or attr_no:
+            if self.is_multiclass:
+                classes = list(self.class_demands.keys())
+                warn_msg = (
+                    f"[per-class demand] - --- structural failures detected across "
+                    f"{len(classes)} class(es) {classes}; fix prompt can generate "
+                    f"od_failure_trace.csv per class"
+                )
+                notes = [
+                    "Failures may differ per class if classes use different allowed_uses (e.g., truck vs auto).",
+                    "Re-run the fix prompt with each class's demand file separately for class-specific traces.",
+                ]
+            else:
+                warn_msg = (
+                    "[demand.csv] - --- structural failures detected; fix prompt can "
+                    "generate od_failure_trace.csv"
+                )
+                notes = []
             self._emit("5C", "OD Failure Trace (sample)",
-                       warns=["[demand.csv]: - --- structural failures detected; fix prompt can generate od_failure_trace.csv"])
+                       warns=[warn_msg], notes=notes)
         else:
             self._emit("5C", "OD Failure Trace (sample)",
                        passed=["no structural OD failures detected"])

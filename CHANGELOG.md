@@ -3,6 +3,23 @@
 All notable changes to gmns-ready will be documented in this file.
 
 
+## [0.1.2] - 2026-05-07
+
+### Added
+- **quick_check()**: Multi-class traffic assignment support
+  - Detects `mode_type.csv` and parses the `demand_file` column to discover per-class demand files
+  - Stage 1 inventory and Level 4 / Level 5 headers gain a `(multi-class mode)` suffix
+  - Level 4 runs per-class checks; per-class demand files referenced in `mode_type.csv` but absent on disk are flagged as errors
+  - Level 5 5C warning text adapts to single-class vs. multi-class
+- **quick_check()**: Sub-sections can attach a `[Note]` block (e.g., 5A note about intentional partial networks); the bottom Errors / Warnings summary replays the notes alongside their findings
+- **quick_check()**: Level 1D — CRS Consistency Check now parses `link.csv` `geometry` LINESTRING WKT and cross-checks the bbox against `node.csv` coordinates, catching cases where node and link came from different networks
+
+### Changed
+- **quick_check()**: Errors and warnings in the bottom summary are grouped by sub-section (no more duplicate `[code] title` headers)
+- **quick_check()**: 5A messages tightened; up to 10 problem zone IDs shown inline (`+N more` afterward)
+- **quick_check()**: Summary block (errors / warnings / footer) is now included in the saved `validation_report.txt`
+
+
 ## [0.1.1] - 2026-05-06
 
 ### Added
