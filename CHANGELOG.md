@@ -3,6 +3,19 @@
 All notable changes to gmns-ready will be documented in this file.
 
 
+## [0.1.1] - 2026-05-06
+
+### Added
+- **quick_check()**: New read-only structural validator that sweeps Levels 1-7 of the GMNS validation prompt (node structure, link structure, dual-unit attributes, demand consistency, zone connectors, accessibility outputs, ODME)
+  - Reads `node.csv` / `link.csv` from the current folder, plus optional `demand.csv`, `settings.csv`, and Stage 2 accessibility outputs from DTALite
+  - Writes `validation_report.txt` and `zone_connector_report.csv` next to the inputs; no input files are modified
+  - Each finding is tagged with the prompt sub-section code (1D, 2A, 4B, ...) so users can paste it into the [GMNS Network Validator Prompt](https://github.com/hhhhhenanZ/gmns_ready/wiki/GMNS-Network-Validator-Prompt) on any GenAI platform for automated fixes
+  - Recommended warm-start before running DTALite
+
+### Changed
+- **README.md**: Quick Start section now leads with `gr.quick_check()` and includes an inputs/outputs pipeline diagram
+
+
 ## [0.1.0] - 2024-12-09
 
 ### Added

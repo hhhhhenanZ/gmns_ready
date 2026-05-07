@@ -80,8 +80,37 @@ pip install -e .
 
 ## Quick Start
 
+### Pre-flight check: `gr.quick_check()`
+
+A read-only structural check across 7 levels of the GMNS validation prompt — the recommended **warm-start before DTALite**.
+
+```
+Inputs (current folder)                  Outputs (same folder)
+────────────────────────────────         ───────────────────────────
+node.csv                (required) ──┐
+link.csv                (required) ──┼──>  validation_report.txt
+demand.csv              (optional) ──┤     zone_connector_report.csv
+settings.csv            (optional) ──┤
+origin_accessibility.csv           ──┤     [Stage 2 outputs from DTALite
+destination_accessibility.csv      ──┤      are auto-detected if present]
+inaccessible_od.csv                ──┤
+google_maps_od_distance.csv        ──┘
+```
+
 ```python
 import gmns_ready as gr
+gr.quick_check()       # run from the folder containing your inputs
+```
+
+Every finding is tagged with the prompt sub-section code (`1D`, `2A`, `4B`, ...) so you can paste it into the [GMNS Network Validator Prompt](https://github.com/hhhhhenanZ/gmns_ready/wiki/GMNS-Network-Validator-Prompt) on any GenAI platform (ChatGPT, Claude, Gemini) for automated fixes.
+
+### Full pipeline
+
+```python
+import gmns_ready as gr
+
+# Step 0 (recommended): read-only structural sanity check
+gr.quick_check()
 
 # Step 1: Validate inputs are spatially aligned
 gr.validate_basemap()

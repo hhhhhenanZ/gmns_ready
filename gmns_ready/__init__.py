@@ -2,7 +2,7 @@
 GMNS Ready - Professional toolkit for GMNS transportation networks
 """
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 __author__ = 'Henan Zhu, Xuesong Zhou, Han Zheng'
 __email__ = 'henanzhu@asu.edu, xzhou74@asu.edu'
 
@@ -296,6 +296,35 @@ def validate_assignment():
         raise RuntimeError("Assignment validation failed. Check the report for details.")
 
 
+def quick_check(input_dir=None):
+    """
+    Quick read-only check of GMNS input files in the current folder.
+
+    Sweeps Levels 1-7 of the GMNS validation prompt: node/link structure,
+    dual-unit attributes, demand consistency, zone connectors, accessibility
+    (Stage 2, if present), and ODME settings. No input files are modified.
+
+    Reads from input_dir (default = current working directory):
+        node.csv, link.csv, demand.csv (optional), settings.csv (optional),
+        and Stage 2 accessibility outputs if present.
+
+    Writes (in the same folder):
+        - validation_report.txt
+        - zone_connector_report.csv
+
+    For automatic fixes, copy the prompt at
+    https://github.com/hhhhhenanZ/gmns_ready/wiki/GMNS-Network-Validator-Prompt
+    and use it on a GenAI platform together with your input files.
+
+    Example
+    -------
+    >>> import gmns_ready as gr
+    >>> gr.quick_check()
+    """
+    from .quick_check import quick_check as _quick_check
+    return _quick_check(input_dir)
+
+
 def enhance_connectors(search_radius=1000, accessibility_threshold=0.10,
                        min_connectors=6, input_path=None, output_path=None):
     """
@@ -361,6 +390,7 @@ def enhance_connectors(search_radius=1000, accessibility_threshold=0.10,
 
 # Public API
 __all__ = [
+    'quick_check',
     'validate_basemap',
     'extract_zones',
     'extract_zones_pop',
