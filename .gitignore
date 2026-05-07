@@ -67,6 +67,7 @@ coverage.xml
 build/
 dist/
 *.egg-info/
+gmns_ready-*/
 
 # But KEEP these:
 # !gmns_ready/GMNS_Tools/TAPLite_0515_2025.exe
